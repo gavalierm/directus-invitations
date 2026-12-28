@@ -4,6 +4,8 @@ import {
   getOwnerEmails,
   roleSk,
   upsertAccess,
+  getUserByEmail,
+  repairUnfinishedUser,
   buildEmailHtml,
   getAppUrl,
 } from '../shared/helpers.js';
@@ -49,14 +51,19 @@ export async function handleAccept(body, { services, database, getSchema, env, l
     throw new BusinessError('INVALID_TOKEN', 403, 'Token nesúhlasí s pozvánkou.');
   }
 
-  const [user] = await database('directus_users')
-    .where('email', invitation.email)
-    .select('id', 'status', 'first_name', 'last_name')
-    .limit(1);
+  let user = await getUserByEmail(database, invitation.email);
 
   if (!user) {
     throw new BusinessError('USER_NOT_FOUND', 404, 'Používateľ k pozvánke neexistuje.');
   }
+
+  const schema = await getSchema();
+  const usersService = new services.UsersService({ schema, accountability: { admin: true } });
+
+  // Also covers invitations that were pending before the account was repaired.
+  user = await repairUnfinishedUser(user, {
+    env, database, usersService, logger, email: invitation.email,
+  });
 
   const wasInvited = user.status === 'invited';
   if (wasInvited) {
@@ -67,9 +74,6 @@ export async function handleAccept(body, { services, database, getSchema, env, l
       throw new BusinessError('PASSWORD_TOO_SHORT', 400, `Heslo musí mať aspoň ${MIN_PASSWORD_LENGTH} znakov.`);
     }
   }
-
-  const schema = await getSchema();
-  const usersService = new services.UsersService({ schema, accountability: { admin: true } });
 
   const userUpdates = {};
   if (wasInvited) {

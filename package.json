@@ -1,6 +1,6 @@
 {
   "name": "directus-hook-invitation-handler",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Invitation system — invite, accept, cancel, expiry. Bundle: hook (create/delete/cron) + endpoint (accept).",
   "type": "module",
   "directus:extension": {

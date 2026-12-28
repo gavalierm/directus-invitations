@@ -1,7 +1,7 @@
 import {
   roleSk, getAppUrl, getDefaultRole, createInviteToken,
   getBandTitle, getInviterName, getUserByEmail, getOwnerEmails,
-  isDuplicate, buildEmailHtml,
+  isDuplicate, buildEmailHtml, repairUnfinishedUser,
 } from '../shared/helpers.js';
 
 export async function handleInviteCreate({ key, payload }, { services, database, getSchema, logger, env }) {
@@ -48,7 +48,15 @@ export async function handleInviteCreate({ key, payload }, { services, database,
     const newUserId = await usersService.createOne({ email, role: roleId, status: 'invited' });
     logger.info(`[invitations] Created invited user ${newUserId} for ${email}`);
     user = { status: 'invited' };
-  } else if (user.status !== 'invited' && user.status !== 'active') {
+  } else {
+    // UsersService, not ItemsService: a role change must refresh permissions.
+    user = await repairUnfinishedUser(user, {
+      env, database, logger, email,
+      usersService: new services.UsersService({ schema, accountability: { admin: true } }),
+    });
+  }
+
+  if (user.status !== 'invited' && user.status !== 'active') {
     // Any other status (suspended, archived, ...) — reset to invited
     await usersService.updateOne(user.id, { status: 'invited' });
     logger.info(`[invitations] Reset user ${email} from ${user.status} to invited`);
