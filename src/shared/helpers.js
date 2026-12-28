@@ -64,9 +64,38 @@ export async function getInviterName(database, userId) {
 export async function getUserByEmail(database, email) {
   const [row] = await database('directus_users')
     .where('email', email)
-    .select('id', 'status', 'first_name', 'last_name')
+    .select('id', 'status', 'first_name', 'last_name', 'role', 'last_access', 'token', 'provider')
     .limit(1);
   return row || null;
+}
+
+// ── Unfinished accounts ──
+// An account created outside the invitation flow (Directus Users → Create) has
+// no role, so it can do nothing and its owner-creator cannot fix or delete it.
+// The invitation repairs it: it gets the default role. If nobody ever used it,
+// it also becomes `invited`, so the invitee sets their own password and the one
+// typed by the creator stops working.
+// Never touched: accounts with a role, a static token, an external provider or
+// a policy assigned directly to the user (service accounts).
+export async function repairUnfinishedUser(user, { env, database, usersService, logger, email }) {
+  if (user.role || user.token || (user.provider && user.provider !== 'default')) return user;
+  const [policy] = await database('directus_access').where('user', user.id).select('id').limit(1);
+  if (policy) return user;
+
+  const role = await getDefaultRole(env, database);
+  if (!role) {
+    logger.error(`[invitations] No default role configured, cannot repair user ${email}`);
+    return user;
+  }
+
+  const [access] = await database('access').where('user', user.id).select('id').limit(1);
+  // `invited` accounts are deleted when their invitation is cancelled or expires,
+  // so an account that already belongs to a band only gets the role.
+  const reset = user.status === 'active' && !user.last_access && !access;
+  const changes = reset ? { role, status: 'invited' } : { role };
+  await usersService.updateOne(user.id, changes);
+  logger.info(`[invitations] Repaired unfinished user ${email}: ${reset ? 'role + invited' : 'role'}`);
+  return { ...user, ...changes };
 }
 
 export async function getUserName(database, userId, fallbackEmail) {
