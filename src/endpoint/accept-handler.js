@@ -6,6 +6,7 @@ import {
   upsertAccess,
   getUserByEmail,
   repairUnfinishedUser,
+  isBlockedAccount,
   buildEmailHtml,
   getAppUrl,
 } from '../shared/helpers.js';
@@ -49,6 +50,10 @@ export async function handleAccept(body, { services, database, getSchema, env, l
   }
   if (invitation.email !== tokenPayload.email) {
     throw new BusinessError('INVALID_TOKEN', 403, 'Token nesúhlasí s pozvánkou.');
+  }
+
+  if (await isBlockedAccount(database, invitation.email)) {
+    throw new BusinessError('ACCOUNT_BLOCKED', 403, 'Tento účet je pozastavený alebo archivovaný. Obráťte sa na administrátora.');
   }
 
   let user = await getUserByEmail(database, invitation.email);

@@ -1,6 +1,8 @@
 import { handleInviteCreate } from './invite-create.js';
 import { preDeleteCapture, postDeleteProcess } from './invite-delete.js';
 import { handleExpiryCleanup } from './expiry-cleanup.js';
+import { isBlockedAccount } from '../shared/helpers.js';
+import { ForbiddenError } from '../shared/errors.js';
 import { notifyAdmins } from '../shared/notify-admin.js';
 
 export default ({ action, filter, schedule }, context) => {
@@ -12,9 +14,12 @@ export default ({ action, filter, schedule }, context) => {
 
   // ── CREATE ──
 
-  filter('invitations.items.create', (payload) => {
+  filter('invitations.items.create', async (payload) => {
     if (payload && typeof payload.email === 'string') {
       payload.email = payload.email.trim().toLowerCase();
+      if (await isBlockedAccount(database, payload.email)) {
+        throw new ForbiddenError('Účet s týmto e-mailom je pozastavený alebo archivovaný, preto ho nie je možné pozvať. Obráťte sa na administrátora.');
+      }
     }
     return payload;
   });

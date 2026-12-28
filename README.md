@@ -21,23 +21,25 @@ Only the corresponding field is set — other fields are left unchanged.
 - **Invite new users** — creates Directus user with `invited` status, generates JWT invite token, sends email
 - **Invite existing invited users** — sends new invite email with unique token per invitation
 - **Invite active users** — sends accept email with token (no auto-accept)
+- **Suspended and archived accounts** — cannot be invited (403, no invitation, no email) and cannot accept a pending invitation (403); only an administrator can restore them
 - **Accept invitation** — JWT-verified PATCH, creates/updates `access` record
 - **Immutable invitations** — only accept (status → accepted with valid token) is allowed after creation
 - **Cancel invitation** — sends notifications for pending invitations only, silent for accepted
-- **Expiry cleanup** — daily cron deletes all invitations older than 7 days
+- **Expiry cleanup** — daily cron deletes all invitations older than 30 days
 - **Deduplication** — prevents duplicate invitations per email+band+role
-- **Email notifications** — Slovak email templates with 7-day TTL info
+- **Email notifications** — Slovak email templates with 30-day TTL info
 
 ## Hooks
 
 | Event | Type | Action |
 |-------|------|--------|
+| `invitations.items.create` | filter | Normalizes the email, refuses suspended and archived accounts |
 | `invitations.items.create` | action | Sends invite/accept email, creates user if needed |
 | `invitations.items.update` | filter | Validates JWT token, blocks any PATCH except accept |
 | `invitations.items.update` | action | Creates/updates access record, sends confirmation emails |
 | `invitations.items.delete` | filter | Captures invitation data before deletion |
 | `invitations.items.delete` | action | Sends cancellation emails (pending only) |
-| Schedule `0 2 * * *` | cron | Deletes invitations > 7 days, cleans up orphan users |
+| Schedule `0 2 * * *` | cron | Deletes invitations > 30 days, cleans up orphan users |
 
 ## Invite Flow
 
@@ -75,7 +77,8 @@ Only the corresponding field is set — other fields are left unchanged.
 | `INVITATION_APP_URL` | No | `PUBLIC_URL` | Frontend URL for invite links |
 | `INVITATION_DEFAULT_ROLE` | No | `AUTH_DEFAULT_ROLE` | Directus role ID for new invited users |
 | `SECRET` | Yes | — | JWT signing key (Directus default) |
-| `USER_INVITE_TOKEN_TTL` | No | `7d` | Invite token expiration |
+
+Invitations are valid for 30 days. The constant `INVITE_TTL_DAYS` in `src/shared/helpers.js` sets the token expiry, the text in the e-mails and the daily cleanup; `USER_INVITE_TOKEN_TTL` is not used.
 
 ## Development
 
