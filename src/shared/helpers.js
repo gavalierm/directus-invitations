@@ -6,7 +6,11 @@ const ROLE_SK = { member: 'člen', manager: 'správca', owner: 'vlastník' };
 const ACCESS_FIELD = { member: 'member', manager: 'manager', owner: 'owner' };
 const ACCESS_VALUE = { member: 'public', manager: 'unlisted', owner: 'unlisted' };
 
-export const INVITE_TTL_DAYS = 7;
+// How long an invitation is valid: token expiry, the text in mails and the daily cleanup.
+export const INVITE_TTL_DAYS = 30;
+
+// Only an administrator may bring these accounts back, never an invitation.
+const BLOCKED_STATUSES = ['suspended', 'archived'];
 
 export function roleSk(roleType) {
   return ROLE_SK[roleType] || roleType;
@@ -36,7 +40,7 @@ export function createInviteToken(env, email, invitationId) {
   return jwt.sign(
     { email, invitation_id: invitationId, scope: 'invite' },
     env.SECRET,
-    { expiresIn: env.USER_INVITE_TOKEN_TTL || '7d', issuer: 'directus' },
+    { expiresIn: `${INVITE_TTL_DAYS}d`, issuer: 'directus' },
   );
 }
 
@@ -67,6 +71,16 @@ export async function getUserByEmail(database, email) {
     .select('id', 'status', 'first_name', 'last_name', 'role', 'last_access', 'token', 'provider')
     .limit(1);
   return row || null;
+}
+
+// Case-insensitive like Directus login: the stored e-mail keeps its original case.
+export async function isBlockedAccount(database, email) {
+  const row = await database('directus_users')
+    .whereRaw('LOWER(??) = ?', ['email', email.toLowerCase()])
+    .whereIn('status', BLOCKED_STATUSES)
+    .select('id')
+    .first();
+  return !!row;
 }
 
 // ── Unfinished accounts ──

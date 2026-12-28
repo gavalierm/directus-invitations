@@ -1,7 +1,7 @@
 import {
   roleSk, getAppUrl, getDefaultRole, createInviteToken,
   getBandTitle, getInviterName, getUserByEmail, getOwnerEmails,
-  isDuplicate, buildEmailHtml, repairUnfinishedUser,
+  isDuplicate, buildEmailHtml, repairUnfinishedUser, isBlockedAccount,
 } from '../shared/helpers.js';
 
 export async function handleInviteCreate({ key, payload }, { services, database, getSchema, logger, env }) {
@@ -20,6 +20,13 @@ export async function handleInviteCreate({ key, payload }, { services, database,
   if (!bandTitle) {
     logger.warn(`[invitations] Band ${bandId} not found, deleting invitation ${key}`);
     await invitationsService.deleteOne(key);
+    return;
+  }
+
+  // The create filter already refuses these; this covers an account blocked in the meantime.
+  if (await isBlockedAccount(database, email)) {
+    logger.warn(`[invitations] Account ${email} is suspended or archived, deleting invitation ${key}`);
+    await invitationsService.deleteOne(key, { emitEvents: false });
     return;
   }
 
@@ -57,7 +64,7 @@ export async function handleInviteCreate({ key, payload }, { services, database,
   }
 
   if (user.status !== 'invited' && user.status !== 'active') {
-    // Any other status (suspended, archived, ...) — reset to invited
+    // Any other status (draft, unverified) — reset to invited
     await usersService.updateOne(user.id, { status: 'invited' });
     logger.info(`[invitations] Reset user ${email} from ${user.status} to invited`);
     user.status = 'invited';
