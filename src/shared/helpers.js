@@ -91,10 +91,21 @@ export async function isBlockedAccount(database, email) {
 // typed by the creator stops working.
 // Never touched: accounts with a role, a static token, an external provider or
 // a policy assigned directly to the user (service accounts).
-export async function repairUnfinishedUser(user, { env, database, usersService, logger, email }) {
-  if (user.role || user.token || (user.provider && user.provider !== 'default')) return user;
+// Read-only part of the repair: null when the account is left alone, otherwise
+// whether it also goes back to `invited` (nobody ever used it).
+async function planRepair(user, database) {
+  if (user.role || user.token || (user.provider && user.provider !== 'default')) return null;
   const [policy] = await database('directus_access').where('user', user.id).select('id').limit(1);
-  if (policy) return user;
+  if (policy) return null;
+  const [access] = await database('access').where('user', user.id).select('id').limit(1);
+  // `invited` accounts are deleted when their invitation is cancelled or expires,
+  // so an account that already belongs to a band only gets the role.
+  return { reset: user.status === 'active' && !user.last_access && !access };
+}
+
+export async function repairUnfinishedUser(user, { env, database, usersService, logger, email }) {
+  const plan = await planRepair(user, database);
+  if (!plan) return user;
 
   const role = await getDefaultRole(env, database);
   if (!role) {
@@ -102,14 +113,21 @@ export async function repairUnfinishedUser(user, { env, database, usersService, 
     return user;
   }
 
-  const [access] = await database('access').where('user', user.id).select('id').limit(1);
-  // `invited` accounts are deleted when their invitation is cancelled or expires,
-  // so an account that already belongs to a band only gets the role.
-  const reset = user.status === 'active' && !user.last_access && !access;
-  const changes = reset ? { role, status: 'invited' } : { role };
+  const changes = plan.reset ? { role, status: 'invited' } : { role };
   await usersService.updateOne(user.id, changes);
-  logger.info(`[invitations] Repaired unfinished user ${email}: ${reset ? 'role + invited' : 'role'}`);
+  logger.info(`[invitations] Repaired unfinished user ${email}: ${plan.reset ? 'role + invited' : 'role'}`);
   return { ...user, ...changes };
+}
+
+// What the invitee must do on accept, without changing anything:
+// 'new' sets a name and a password (an `invited` account, or one the repair
+// turns back to `invited`); 'existing' signs in with the account it has.
+export async function accountState(user, { env, database }) {
+  if (!user || user.status === 'invited') return 'new';
+  const plan = await planRepair(user, database);
+  if (!plan?.reset) return 'existing';
+  // Without a default role the repair changes nothing.
+  return (await getDefaultRole(env, database)) ? 'new' : 'existing';
 }
 
 export async function getUserName(database, userId, fallbackEmail) {

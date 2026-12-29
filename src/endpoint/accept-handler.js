@@ -7,6 +7,7 @@ import {
   getUserByEmail,
   repairUnfinishedUser,
   isBlockedAccount,
+  accountState,
   buildEmailHtml,
   getAppUrl,
 } from '../shared/helpers.js';
@@ -14,17 +15,15 @@ import { BusinessError } from '../shared/errors.js';
 
 const MIN_PASSWORD_LENGTH = 8;
 
-export async function handleAccept(body, { services, database, getSchema, env, logger }, _notifyAdmins) {
+// The token and the invitation it names, both checked: shared by the info and
+// the accept route. Changes nothing.
+async function loadInvitation(body, { database, env }) {
   const invitationId = body?.invitation_id;
   const token = body?.token;
 
   if (invitationId == null || typeof token !== 'string' || !token) {
     throw new BusinessError('INVALID_PAYLOAD', 400, 'invitation_id a token sú povinné.');
   }
-
-  const firstName = typeof body.first_name === 'string' ? body.first_name.trim() : null;
-  const lastName = typeof body.last_name === 'string' ? body.last_name.trim() : null;
-  const password = typeof body.password === 'string' ? body.password : null;
 
   let tokenPayload;
   try {
@@ -56,10 +55,42 @@ export async function handleAccept(body, { services, database, getSchema, env, l
     throw new BusinessError('ACCOUNT_BLOCKED', 403, 'Tento účet je pozastavený alebo archivovaný. Obráťte sa na administrátora.');
   }
 
-  let user = await getUserByEmail(database, invitation.email);
-
+  const user = await getUserByEmail(database, invitation.email);
   if (!user) {
     throw new BusinessError('USER_NOT_FOUND', 404, 'Používateľ k pozvánke neexistuje.');
+  }
+
+  return { invitation, user };
+}
+
+// What the invitation page shows before the invitee acts. The band title comes
+// from here because an invitee outside a private band may not read the band;
+// the holder of the token already has the title from the invitation mail.
+export async function handleInfo(body, { database, env }) {
+  const { invitation, user } = await loadInvitation(body, { database, env });
+  return {
+    invitation_id: invitation.id,
+    email: invitation.email,
+    band: { id: invitation.band, title: await getBandTitle(database, invitation.band) },
+    role_type: invitation.role_type,
+    account: await accountState(user, { env, database }),
+  };
+}
+
+export async function handleAccept(body, { services, database, getSchema, env, logger }, _notifyAdmins, accountability = null) {
+  const firstName = typeof body?.first_name === 'string' ? body.first_name.trim() : null;
+  const lastName = typeof body?.last_name === 'string' ? body.last_name.trim() : null;
+  const password = typeof body?.password === 'string' ? body.password : null;
+
+  const loaded = await loadInvitation(body, { database, env });
+  const { invitation } = loaded;
+  let { user } = loaded;
+  const invitationId = invitation.id;
+
+  // Signed in as another account: the band would go to the invited account
+  // while the signed-in one sees nothing, so the invitee must switch first.
+  if (accountability?.user && String(accountability.user) !== String(user.id)) {
+    throw new BusinessError('WRONG_ACCOUNT', 409, 'Pozvánka patrí inému účtu. Odhláste sa a prihláste sa účtom, na ktorý prišla.');
   }
 
   const schema = await getSchema();
@@ -85,8 +116,10 @@ export async function handleAccept(body, { services, database, getSchema, env, l
     userUpdates.status = 'active';
     userUpdates.password = password;
   }
-  if (firstName) userUpdates.first_name = firstName;
-  if (lastName) userUpdates.last_name = lastName;
+  // The name is set only with the activation. An existing account keeps its
+  // name: the token proves the e-mail, not the right to rename the account.
+  if (wasInvited && firstName) userUpdates.first_name = firstName;
+  if (wasInvited && lastName) userUpdates.last_name = lastName;
   if (Object.keys(userUpdates).length) {
     await usersService.updateOne(user.id, userUpdates);
   }
@@ -129,7 +162,9 @@ export async function handleAccept(body, { services, database, getSchema, env, l
   const mailService = new services.MailService({ schema });
   const bandTitle = await getBandTitle(database, invitation.band);
   const role = roleSk(invitation.role_type);
-  const fullName = [firstName || user.first_name, lastName || user.last_name].filter(Boolean).join(' ') || invitation.email;
+  const fullName = (wasInvited
+    ? [firstName || user.first_name, lastName || user.last_name]
+    : [user.first_name, user.last_name]).filter(Boolean).join(' ') || invitation.email;
 
   mailService.send({
     to: invitation.email,
