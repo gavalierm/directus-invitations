@@ -180,9 +180,11 @@ export async function upsertAccess(services, schema, roleType, userId, bandId) {
 
 // ── Deduplication ──
 
+// Only a pending invitation makes a new one a duplicate. An accepted one is history: after the
+// member is removed from the band, the same email must be invitable again with the same role.
 export async function isDuplicate(database, email, bandId, roleType, excludeId) {
   const [row] = await database('invitations')
-    .where({ email, band: bandId, role_type: roleType })
+    .where({ email, band: bandId, role_type: roleType, status: 'pending' })
     .whereNot('id', excludeId)
     .select('id')
     .limit(1);

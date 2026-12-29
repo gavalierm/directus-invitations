@@ -26,7 +26,7 @@ Only the corresponding field is set — other fields are left unchanged.
 - **Immutable invitations** — only accept (status → accepted with valid token) is allowed after creation
 - **Cancel invitation** — sends notifications for pending invitations only, silent for accepted
 - **Expiry cleanup** — daily cron deletes all invitations older than 30 days
-- **Deduplication** — prevents duplicate invitations per email+band+role
+- **Deduplication** — a new invitation is deleted when a pending one with the same email+band+role exists; an accepted one does not count, so a removed member can be invited again
 - **Email notifications** — Slovak email templates with 30-day TTL info
 
 ## Hooks
