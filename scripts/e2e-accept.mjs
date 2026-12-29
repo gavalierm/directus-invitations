@@ -125,11 +125,18 @@ try {
   check('info: accepted invitation answers INVITATION_ALREADY_ACCEPTED',
     again.status === 409 && again.code === 'INVITATION_ALREADY_ACCEPTED', { status: again.status, code: again.code });
 
-  // 6. Signed in as the invited account itself: accepted.
-  // The create hook drops an invitation equal to an older one, accepted too.
+  // 6. The member is removed from the band and invited again with the same role while the old,
+  //    accepted invitation still exists: the new one stays (only a pending one is a duplicate).
+  //    Then, signed in as the invited account itself: accepted.
   await dropAccess(nobody.user);
-  await call('DELETE', `/items/invitations/${a.id}`, { token: admin });
-  const b = await invite(nobody.email);
+  let b = null;
+  try { b = await invite(nobody.email); } catch (e) { b = null; }
+  check('create: re-invite with the same role after an accepted invitation is kept', !!b, { kept: !!b });
+  if (!b) {
+    // An old build dropped it: remove the accepted one so the rest of the run can go on.
+    await call('DELETE', `/items/invitations/${a.id}`, { token: admin });
+    b = await invite(nobody.email);
+  }
   const self = await call('POST', '/invitations-accept', { body: { invitation_id: b.id, token: b.token }, token: nobody.token });
   check('accept: signed in as the invited account is accepted',
     self.status === 200 && (await accessOf(nobody.user)).length === 1, { status: self.status, code: self.code });
@@ -162,6 +169,17 @@ try {
   const infoBare = await call('POST', '/invitations-accept/info', { body: { invitation_id: d.id, token: d.token } });
   check('info: unused account without a role gets account=new',
     infoBare.status === 200 && infoBare.data?.account === 'new', { status: infoBare.status, code: infoBare.code, account: infoBare.data?.account });
+
+  // 9. A second invitation equal to a pending one is still deleted as a duplicate.
+  const dup = await must('POST', '/items/invitations', { body: { email: bare, band, role_type: 'member' }, token: owner.token });
+  created.invitations.push(dup.id);
+  let dupGone = false;
+  for (let i = 0; i < 25 && !dupGone; i++) {
+    await sleep(200);
+    dupGone = (await call('GET', `/items/invitations/${dup.id}?fields=id`, { token: admin })).status !== 200;
+  }
+  const firstKept = (await call('GET', `/items/invitations/${d.id}?fields=id`, { token: admin })).status === 200;
+  check('create: a duplicate of a pending invitation is deleted, the pending one stays', dupGone && firstKept, { dupGone, firstKept });
 } finally {
   await dropAccess(nobody.user).catch(() => {});
   await must('PATCH', `/users/${nobody.user}`, { body: { first_name: nobodyBefore.first_name, last_name: nobodyBefore.last_name, password: nobody.password }, token: admin }).catch(() => {});
